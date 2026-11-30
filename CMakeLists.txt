@@ -14,7 +14,7 @@ include(FetchContent)
 FetchContent_Declare(
     raylib
     GIT_REPOSITORY https://github.com/raysan5/raylib.git
-    GIT_TAG        master
+    GIT_TAG        5.5
 )
 FetchContent_MakeAvailable(raylib)
 
@@ -23,3 +23,4 @@ add_executable(${PROJECT_NAME} src/main.cpp)
 # link Raylib
 target_link_libraries(${PROJECT_NAME} PRIVATE raylib)
 target_include_directories(${PROJECT_NAME} PRIVATE ${raylib_SOURCE_DIR}/src)
+target_compile_definitions(${PROJECT_NAME} PRIVATE GRAPHICS_API_OPENGL_43)
