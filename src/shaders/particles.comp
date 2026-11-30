@@ -12,10 +12,17 @@ layout(std430, binding = 0) buffer ParticleBuffer {
 };
 
 uniform float dt;
-uniform vec3 sphereCenter;
+uniform vec3 sphereCenter; 
 uniform float sphereRadius;
 
+// these 2 parameters are passed from main.cpp
+// originally 1.0 and 1.5, can modify
+uniform float noiseScale;
+uniform float curlStrength;
+
 uniform float time;
+
+
 
 // Analytic SDF：球體距離場（大於0在球外，小於0在球內）
 float sdSphere(vec3 p, vec3 center, float radius) {
@@ -37,14 +44,18 @@ void main() {
     vec3 pos = particles[idx].position.xyz;
     vec3 vel = particles[idx].velocity.xyz;
 
-    // 1. 基礎流場（往 +X 方向吹的風；之後這裡會替換成 Curl Noise）
+    // TODO: Curl Noise, can use paramters from line 20~21
+
+    // 基礎流場（往 +X 方向吹的風；之後這裡會替換成 Curl Noise）
     vec3 targetVel = vec3(3.0, 0.0, 0.0);
     vel = mix(vel, targetVel, 2.0 * dt);
 
-    // 2. 更新位置
+    // 更新位置
     pos += vel * dt;
 
-    // 3. SDF 障礙物互動與防穿牆
+    // TODO: SDF
+
+    // SDF 障礙物互動與防穿牆
     float dist = sdSphere(pos, sphereCenter, sphereRadius);
     float margin = 0.05; // 表面緩衝距離
     if (dist < margin) {
@@ -59,9 +70,9 @@ void main() {
         }
     }
 
-    // 4. 邊界重生（飛太遠就回到左側風口）
+    // 邊界重生（飛太遠就回到左側風口）
     if (pos.x > 8.0) {
-        uint seed = idx * 1973u + uint(time * 1000.0) * 9277u;
+        uint seed = idx * 1973u + uint(time * 1000.0) * 9277u; // random seed by particle id
         
         pos.x = -8.0;
         pos.y = mix(-2.0, 4.0, rand(seed)); // randomize it

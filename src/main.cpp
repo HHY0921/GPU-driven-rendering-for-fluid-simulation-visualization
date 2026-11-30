@@ -11,11 +11,13 @@
 struct Particle {
     Vector4 position; // x, y, z, w (mention aboved)
     Vector4 velocity; // vx, vy, vz, vw
-    Vector4 color;
-    // Color color;      // (r, g, b, a) color used unsigned int so no
+    Vector4 color; // (r, g, b, a)
+    // Color color;      //  Color used unsigned int so no
 };
 
 const int NUM_PARTICLES = 100000; 
+const float NOISE_SCALE = 1.0;
+const float CURL_STRENGTH = 1.5;
 
 int main() {
     // 建立 800x600 視窗
@@ -33,9 +35,9 @@ int main() {
     // 印出當前啟用的 OpenGL 版本 (專題除錯時非常重要)
     std::cout << "OpenGL Version: " << rlGetVersion() << std::endl;
 
-    // ================= [新增 2：初始化 Shader、SSBO 與空 VAO] =================
+    // ================= [初始化 Shader、SSBO 與空 VAO] =================
     // 1. 載入 Compute Shader（請確認路徑對應你的執行目錄）
-    char* compCode = LoadFileText("../../src/shaders/particles.comp");
+    char* compCode = LoadFileText("../../src/shaders/particles.comp"); 
     unsigned int compShader = rlCompileShader(compCode, RL_COMPUTE_SHADER);
     unsigned int computeProgram = rlLoadComputeShaderProgram(compShader);
     UnloadFileText(compCode);
@@ -67,6 +69,10 @@ int main() {
     int sphereRadiusLoc = rlGetLocationUniform(computeProgram, "sphereRadius");
     int timeLoc = rlGetLocationUniform(computeProgram, "time");
 
+    int noiseLoc = rlGetLocationUniform(computeProgram, "noiseScale");
+    int curlLoc = rlGetLocationUniform(computeProgram, "curlStrength");
+
+
     Vector3 spherePos = { 0.0f, 1.0f, 0.0f };
     float sphereRadius = 1.0f;
     // =========================================================================
@@ -74,7 +80,7 @@ int main() {
     while (!WindowShouldClose()) {
         UpdateCamera(&camera, CAMERA_FREE); // 讓攝影機可以用滑鼠鍵盤漫遊
 
-        // ================= [新增 3：執行 Compute Shader] =================
+        // ================= [執行 Compute Shader] =================
         // 限制 dt 上限，防止 Lag 導致粒子穿牆
         float dt = std::min(GetFrameTime(), 0.033f);
         float elapsedTime = (float)GetTime();
@@ -84,6 +90,8 @@ int main() {
         rlSetUniform(sphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
         rlSetUniform(sphereRadiusLoc, &sphereRadius, RL_SHADER_UNIFORM_FLOAT, 1);
         rlSetUniform(timeLoc, &elapsedTime, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(noiseLoc, &NOISE_SCALE, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(curlLoc, &CURL_STRENGTH, RL_SHADER_UNIFORM_FLOAT, 1);
         rlBindShaderBuffer(ssbo, 0);
 
         // 啟動 GPU 平行運算（向上取整確保涵蓋所有粒子）
@@ -98,7 +106,7 @@ int main() {
                 DrawGrid(10, 1.0f); // 畫一個網格當作地板
                 DrawSphere(Vector3{0.0f, 1.0f, 0.0f}, 1.0f, RED); // 畫一顆紅色的球，這就是你們未來的「障礙物」
 
-                // ================= [新增 4：繪製 GPU 粒子] =================
+                // ================= [繪製 GPU 粒子] =================
                 // 1. 強制清空 Raylib 佇列，避免狀態衝突
                 rlDrawRenderBatchActive();
 
@@ -133,7 +141,7 @@ int main() {
         EndDrawing();
     }
 
-    // ================= [新增 5：釋放 GPU 資源] =================
+    // ================= [釋放 GPU 資源] =================
     rlUnloadShaderBuffer(ssbo);
     rlUnloadVertexArray(emptyVAO);
     rlUnloadShaderProgram(computeProgram);
