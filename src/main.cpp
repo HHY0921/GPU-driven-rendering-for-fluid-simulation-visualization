@@ -15,7 +15,7 @@ struct Particle {
     // Color color;      //  Color used unsigned int so no
 };
 
-const int NUM_PARTICLES = 100000; 
+const int NUM_PARTICLES = 100000; // fps dropped to ~50 at 2 million particles and ~30 at 3 million
 const float NOISE_SCALE = 1.0;
 const float CURL_STRENGTH = 1.5;
 
