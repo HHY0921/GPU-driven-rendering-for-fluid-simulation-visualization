@@ -71,6 +71,9 @@ int main() {
 
     int flowSpeedLoc = rlGetLocationUniform(computeProgram, "flowSpeed");
     int activeParticlesLoc = rlGetLocationUniform(computeProgram, "activeParticles");
+
+    int viewLoc = GetShaderLocation(renderShader, "matView");
+    int projLoc = GetShaderLocation(renderShader, "matProj");
     
     // =========================================================================
 
@@ -106,11 +109,15 @@ int main() {
             rlSetUniform(activeParticlesLoc, &activeParticles, RL_SHADER_UNIFORM_INT, 1);
             rlBindShaderBuffer(ssbo, 0);
 
-            // 啟動 GPU 平行運算（向上取整確保涵蓋所有粒子）
+            // activate GPU parallel（round up to ensure all particles included
+            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
+            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
+            // 24 + 4 + 12 + 128 = 168 bytes per frame
             rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1);
             rlDisableShader();
         }else{
-            // CPU 計算完後，必須把新座標傳回 GPU 才能畫出來（這就是傳統瓶頸所在）
+            // after CPU compute the coordinate -> send all of them to GPU
+            // total send amount = 32 * activeParticles, roughly 30 MB per frame
             UpdateParticlesCPU(cpuParticles, activeParticles, dt, elapsedTime, flowSpeed, spherePos, sphereRadius, noiseScale, curlStrength);
             rlUpdateShaderBuffer(ssbo, cpuParticles.data(), activeParticles * sizeof(Particle), 0);
         }
@@ -127,14 +134,17 @@ int main() {
                 rlDrawRenderBatchActive();
 
                 // 取得當前攝影機的 MVP 矩陣
-                Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+                // Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+                Matrix view = rlGetMatrixModelview();
+                Matrix proj = rlGetMatrixProjection();
 
                 // 開啟 Additive Blending 並關閉深度寫入（保留深度測試）
                 BeginBlendMode(BLEND_ADDITIVE);
                 rlDisableDepthMask();
 
                 rlEnableShader(renderShader.id);
-                rlSetUniformMatrix(renderShader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+                rlSetUniformMatrix(viewLoc, view);
+                rlSetUniformMatrix(projLoc, proj);
                 rlBindShaderBuffer(ssbo, 0);
                 rlEnableVertexArray(emptyVAO);
 
