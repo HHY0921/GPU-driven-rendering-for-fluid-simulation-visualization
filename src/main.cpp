@@ -1,28 +1,27 @@
 #include "raylib.h"
 #include "rlgl.h" // 讓你能呼叫 Raylib 封裝的底層 OpenGL 與 Compute Shader
 #include "raymath.h" // 計算 MVP 矩陣用
+
 #include <iostream>
 #include <vector>    // 存放初始粒子資料
 #include <algorithm> // std::min 限制 dt 上限
 
+#define RAYGUI_IMPLEMENTATION
+#include "raygui.h"
 
-// Since GLSL passes vectors as vec4, we don't use vec3
-// instead we use vec4 and put last element in the vector as null/other function
-struct Particle {
-    Vector4 position; // x, y, z, w (mention aboved)
-    Vector4 velocity; // vx, vy, vz, vw
-    Vector4 color; // (r, g, b, a)
-    // Color color;      //  Color used unsigned int so no
-};
+#include "../src/particles.h"
+#include "../src/cpu_sim.h"
 
-const int NUM_PARTICLES = 100000; // fps dropped to ~50 at 2 million particles and ~30 at 3 million
-const float NOISE_SCALE = 1.0;
-const float CURL_STRENGTH = 1.5;
+
+const int MAX_PARTICLES = 1000000;
+
+// const int NUM_PARTICLES = 100000; // fps dropped to ~50 at 2 million particles and ~30 at 3 million
+// const float NOISE_SCALE = 1.0;
+// const float CURL_STRENGTH = 1.5;
 
 int main() {
-    // 建立 800x600 視窗
-    InitWindow(800, 600, "GPU-Driven Fluid Simulation");
-    SetTargetFPS(60);
+    InitWindow(1280, 720, "GPU-Driven Fluid Simulation");
+    SetTargetFPS(144); // set to 0 for unlimited
 
     // 建立一個 3D 攝影機
     Camera3D camera = { 0 };
@@ -32,36 +31,34 @@ int main() {
     camera.fovy = 90.0f;                                
     camera.projection = CAMERA_PERSPECTIVE;             
 
-    // 印出當前啟用的 OpenGL 版本 (專題除錯時非常重要)
     std::cout << "OpenGL Version: " << rlGetVersion() << std::endl;
 
+    // parameters for operation
+    bool useGPU = true;
+    float particleCountSlider = 100000.0f;
+    float flowSpeed = 3.0f;
+    float noiseScale = 1.0f;
+    float curlStrength = 1.5f;
+
+    Vector3 spherePos = { 0.0f, 1.0f, 0.0f };
+    float sphereRadius = 1.0f;
+
     // ================= [初始化 Shader、SSBO 與空 VAO] =================
-    // 1. 載入 Compute Shader（請確認路徑對應你的執行目錄）
     char* compCode = LoadFileText("../../src/shaders/particles.comp"); 
     unsigned int compShader = rlCompileShader(compCode, RL_COMPUTE_SHADER);
     unsigned int computeProgram = rlLoadComputeShaderProgram(compShader);
     UnloadFileText(compCode);
 
-    // 2. 載入渲染用 Shader
+    // 渲染用 Shader
     Shader renderShader = LoadShader("../../src/shaders/particles.vert", "../../src/shaders/particles.frag");
 
-    // 3. 建立初始粒子資料並上傳至 SSBO
-    std::vector<Particle> initParticles(NUM_PARTICLES);
-    for (int i = 0; i < NUM_PARTICLES; i++) {
-        initParticles[i].position = {
-            (float)GetRandomValue(-800, 800) / 100.0f,
-            (float)GetRandomValue(-200, 400) / 100.0f,
-            (float)GetRandomValue(-300, 300) / 100.0f,
-            1.0f
-        };
-        initParticles[i].velocity = { 3.0f, 0.0f, 0.0f, 0.0f };
-        // 半透明淺藍色（搭配 Additive Blending，alpha 設低一點避免過曝）
-        initParticles[i].color = { 0.1f, 0.5f, 1.0f, 0.25f };
-    }
-    unsigned int ssbo = rlLoadShaderBuffer(NUM_PARTICLES * sizeof(Particle), initParticles.data(), RL_DYNAMIC_COPY);
+    // 建立初始粒子資料並上傳至 SSBO
+    std::vector<Particle> cpuParticles;
+    InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed);
+    
+    unsigned int ssbo = rlLoadShaderBuffer(MAX_PARTICLES * sizeof(Particle), cpuParticles.data(), RL_DYNAMIC_COPY);
+    unsigned int emptyVAO = rlLoadVertexArray(); // 建立空的 VAO（OpenGL 4.3 Core Profile 繪製時強制需要綁定一個 VAO）
 
-    // 4. 建立空的 VAO（OpenGL 4.3 Core Profile 繪製時強制需要綁定一個 VAO）
-    unsigned int emptyVAO = rlLoadVertexArray();
 
     // 預先取得 Compute Shader 的 Uniform 位置
     int dtLoc = rlGetLocationUniform(computeProgram, "dt");
@@ -72,48 +69,67 @@ int main() {
     int noiseLoc = rlGetLocationUniform(computeProgram, "noiseScale");
     int curlLoc = rlGetLocationUniform(computeProgram, "curlStrength");
 
-
-    Vector3 spherePos = { 0.0f, 1.0f, 0.0f };
-    float sphereRadius = 1.0f;
+    int flowSpeedLoc = rlGetLocationUniform(computeProgram, "flowSpeed");
+    int activeParticlesLoc = rlGetLocationUniform(computeProgram, "activeParticles");
+    
     // =========================================================================
 
     while (!WindowShouldClose()) {
-        UpdateCamera(&camera, CAMERA_FREE); // 讓攝影機可以用滑鼠鍵盤漫遊
+        // 按住滑鼠右鍵時才轉動鏡頭，避免拖拉 UI 拉桿時畫面亂轉
+        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+            UpdateCamera(&camera, CAMERA_FREE);
+        }
+
+        int activeParticles = (int)particleCountSlider;
+
+        if (IsKeyPressed(KEY_TAB)) {
+            useGPU = !useGPU;
+            InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed);
+            rlUpdateShaderBuffer(ssbo, cpuParticles.data(), MAX_PARTICLES * sizeof(Particle), 0);
+        }
 
         // ================= [執行 Compute Shader] =================
         // 限制 dt 上限，防止 Lag 導致粒子穿牆
         float dt = std::min(GetFrameTime(), 0.033f);
         float elapsedTime = (float)GetTime();
 
-        rlEnableShader(computeProgram);
-        rlSetUniform(dtLoc, &dt, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlSetUniform(sphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
-        rlSetUniform(sphereRadiusLoc, &sphereRadius, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlSetUniform(timeLoc, &elapsedTime, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlSetUniform(noiseLoc, &NOISE_SCALE, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlSetUniform(curlLoc, &CURL_STRENGTH, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlBindShaderBuffer(ssbo, 0);
 
-        // 啟動 GPU 平行運算（向上取整確保涵蓋所有粒子）
-        rlComputeShaderDispatch((NUM_PARTICLES + 255) / 256, 1, 1);
-        rlDisableShader();
-        // =================================================================
+        if (useGPU) {
+            rlEnableShader(computeProgram);
+            rlSetUniform(dtLoc, &dt, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(sphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
+            rlSetUniform(sphereRadiusLoc, &sphereRadius, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(timeLoc, &elapsedTime, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(noiseLoc, &noiseScale, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(curlLoc, &curlStrength, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(flowSpeedLoc, &flowSpeed, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(activeParticlesLoc, &activeParticles, RL_SHADER_UNIFORM_INT, 1);
+            rlBindShaderBuffer(ssbo, 0);
+
+            // 啟動 GPU 平行運算（向上取整確保涵蓋所有粒子）
+            rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1);
+            rlDisableShader();
+        }else{
+            // CPU 計算完後，必須把新座標傳回 GPU 才能畫出來（這就是傳統瓶頸所在）
+            UpdateParticlesCPU(cpuParticles, activeParticles, dt, elapsedTime, flowSpeed, spherePos, sphereRadius, noiseScale, curlStrength);
+            rlUpdateShaderBuffer(ssbo, cpuParticles.data(), activeParticles * sizeof(Particle), 0);
+        }
 
         BeginDrawing();
         ClearBackground(BLACK);
 
             BeginMode3D(camera);
-                DrawGrid(10, 1.0f); // 畫一個網格當作地板
-                DrawSphere(Vector3{0.0f, 1.0f, 0.0f}, 1.0f, RED); // 畫一顆紅色的球，這就是你們未來的「障礙物」
+                DrawGrid(10, 1.0f); // floor
+                DrawSphere(spherePos, sphereRadius, RED); // object obstacle, currently red sphere
 
                 // ================= [繪製 GPU 粒子] =================
-                // 1. 強制清空 Raylib 佇列，避免狀態衝突
+                // 強制清空 Raylib 佇列，避免狀態衝突
                 rlDrawRenderBatchActive();
 
-                // 2. 取得當前攝影機的 MVP 矩陣
+                // 取得當前攝影機的 MVP 矩陣
                 Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
 
-                // 3. 開啟 Additive Blending 並關閉深度寫入（保留深度測試）
+                // 開啟 Additive Blending 並關閉深度寫入（保留深度測試）
                 BeginBlendMode(BLEND_ADDITIVE);
                 rlDisableDepthMask();
 
@@ -123,20 +139,29 @@ int main() {
                 rlEnableVertexArray(emptyVAO);
 
                 // 繪製所有粒子（每顆 3 個頂點）
-                rlDrawVertexArray(0, NUM_PARTICLES * 3);
+                rlDrawVertexArray(0, activeParticles * 3);
 
-                // 4. 還原狀態，避免影響後面的 DrawFPS 與文字
+                // 還原狀態，避免影響後面的 DrawFPS 與文字
                 rlDisableVertexArray();
                 rlDisableShader();
                 rlEnableDepthMask();
                 EndBlendMode();
                 // ===========================================================
-
-
             EndMode3D();
 
-            DrawFPS(10, 10);
-            DrawText("Environment Setup Successful!", 10, 40, 20, LIGHTGRAY);
+            // ================= [UI 面板與數據顯示] =================
+            DrawRectangle(10, 10, 310, 220, Fade(DARKGRAY, 0.75f));
+            DrawRectangleLines(10, 10, 310, 220, GRAY);
+
+            DrawFPS(20, 20);
+            DrawText(TextFormat("Mode: %s (Press TAB)", useGPU ? "GPU Compute" : "CPU Baseline"), 20, 45, 18, useGPU ? GREEN : ORANGE);
+
+            // 4 個控制拉桿
+            GuiSliderBar({ 115, 100, 130, 20 }, "Particles", TextFormat("%d", activeParticles), &particleCountSlider, 1000.0f, (float)MAX_PARTICLES);
+            GuiSliderBar({ 115, 130, 130, 20 }, "Speed", TextFormat("%.1f", flowSpeed), &flowSpeed, 0.0f, 15.0f);
+            GuiSliderBar({ 115, 160, 130, 20 }, "NoiseScale", TextFormat("%.2f", noiseScale), &noiseScale, 0.1f, 5.0f);
+            GuiSliderBar({ 115, 190, 130, 20 }, "CurlStr", TextFormat("%.2f", curlStrength), &curlStrength, 0.0f, 10.0f);
+            // =======================================================
 
         EndDrawing();
     }
