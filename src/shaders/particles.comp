@@ -89,8 +89,8 @@ vec3 flowAroundSphere(vec3 p) {
     float distanceToCenter = length(offset);
     vec3 normal = offset / max(distanceToCenter, 0.0001);
     float ratio = sphereRadius / max(max(distanceToCenter, sphereRadius), 0.0001);
-    return incomingVelocity + 0.5 * ratio * ratio * ratio *
-        (incomingVelocity - 3.0 * normal * dot(incomingVelocity, normal));
+    return vec3(flowSpeed,0,0) + 0.5 * ratio * ratio * ratio *
+        (vec3(flowSpeed,0,0) - 3.0 * normal * dot(vec3(flowSpeed,0,0), normal));
 }
 
 void resolveSphereCollision(inout vec3 pos, inout vec3 vel) {
@@ -124,7 +124,7 @@ void main() {
         pos.x = -8.0;
         pos.y = mix(-2.0, 4.0, rand(seed)); // randomize it
         pos.z = mix(-3.0, 3.0, rand(seed)); // randomize it
-        vel = incomingVelocity;
+        vel = vec3(flowSpeed, 0, 0);
     }
 
     particles[idx].position.xyz = pos;
