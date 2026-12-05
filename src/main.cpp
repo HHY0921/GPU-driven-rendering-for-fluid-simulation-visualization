@@ -117,7 +117,7 @@ int main() {
             rlDisableShader();
         }else{
             // after CPU compute the coordinate -> send all of them to GPU
-            // total send amount = 32 * activeParticles, roughly 30 MB per frame
+            // total send amount = 32 * activeParticles, roughly tens of MBs per frame
             UpdateParticlesCPU(cpuParticles, activeParticles, dt, elapsedTime, flowSpeed, spherePos, sphereRadius, noiseScale, curlStrength);
             rlUpdateShaderBuffer(ssbo, cpuParticles.data(), activeParticles * sizeof(Particle), 0);
         }
