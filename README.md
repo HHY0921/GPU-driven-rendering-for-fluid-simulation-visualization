@@ -37,6 +37,12 @@ To build and run this project, **MSVC compiler** is used, see guide below. (MinG
 5. **Run the Project:**
    - Click the **Play icon (Launch)** on the **bottom status bar** to run the compiled `.exe`.
 
+## Curl Noise and Sphere Collision
+
+The [compute shader](src/shaders/particles.comp) adds time-varying Curl Noise to the sphere's base flow. Following [Bridson et al.](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph2007-curlnoise.pdf), the shader uses the sphere SDF to fade the noise potential near the surface before taking its curl. After updating a particle's position, the collision step projects it outside the sphere's contact margin and removes inward velocity.
+
+To compare the two flows, temporarily use `vec3 targetVel = flowAroundSphere(pos);` in the compute shader and relaunch. Restore the Curl Noise term and relaunch again. Keep the camera fixed when comparing the results. The app loads the shader at startup.
+
 ## Troubleshooting & Known Issues
 
 * **Program takes 10+ seconds to launch:**
@@ -51,7 +57,7 @@ To build and run this project, **MSVC compiler** is used, see guide below. (MinG
 
 ## Project Milestones
 
-* **Phase 1: Environment & Baseline (Week 1-2) - *Current***
+* **Phase 1: Environment & Baseline (Week 1-2)**
   - Set up CMake, Raylib, and OpenGL 4.3 environment.
   - Establish a traditional CPU rendering baseline for future benchmarking.
 * **Phase 2: GPU Pipeline Integration (Week 3-4)**
