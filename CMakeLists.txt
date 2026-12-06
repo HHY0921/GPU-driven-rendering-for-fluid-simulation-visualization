@@ -24,7 +24,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(raygui)
 
-add_executable(${PROJECT_NAME} src/main.cpp)
+add_executable(${PROJECT_NAME} 
+    src/main.cpp
+    src/sdf_loader.cpp
+)
 
 # link Raylib
 target_link_libraries(${PROJECT_NAME} PRIVATE raylib)
