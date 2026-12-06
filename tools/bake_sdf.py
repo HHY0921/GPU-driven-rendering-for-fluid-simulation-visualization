@@ -5,11 +5,13 @@ import numpy as np
 import trimesh
 from mesh_to_sdf import mesh_to_sdf
 
+# python tools/bake_sdf.py assets/raw_models/bun_zipper_res2.ply --out bunny --res 64
 # python tools/bake_sdf.py assets/raw_models/dragon_vrip_res3.ply --out dragon --res 64
-# python ../../tools/bake_sdf.py assets/raw_models/dragon_vrip_res3.ply --out dragon --res 64
+# python tools/bake_sdf.py assets/raw_models/cow_frame_test.glb --out cow --res 64
+# dragon_vrip_res3
 
-def load_and_normalize_mesh(input_path: str, target_radius: float = 1.2) -> trimesh.Trimesh:
-    """讀取 .ply / .obj，補洞並正規化至原點與指定半徑範圍內。"""
+def load_and_normalize_mesh(input_path: str, target_radius: float = 2.0) -> trimesh.Trimesh:
+    """load .ply/.obj/glb files, fill holes and normalize size and coordinates """
     mesh = trimesh.load(input_path, force="mesh")
     if isinstance(mesh, trimesh.Scene):
         mesh = trimesh.util.concatenate(tuple(mesh.geometry.values()))
@@ -18,7 +20,7 @@ def load_and_normalize_mesh(input_path: str, target_radius: float = 1.2) -> trim
     trimesh.repair.fill_holes(mesh)
     trimesh.repair.fix_normals(mesh)
 
-    # 置中至原點 (0, 0, 0)
+    #  (0, 0, 0)
     bounds = mesh.bounds
     center = (bounds[0] + bounds[1]) * 0.5
     mesh.apply_translation(-center)
@@ -28,6 +30,10 @@ def load_and_normalize_mesh(input_path: str, target_radius: float = 1.2) -> trim
     if max_half_extent > 0:
         scale = target_radius / max_half_extent
         mesh.apply_scale(scale)
+
+    # 將模型往上抬，讓最低點 (min_y) 剛好貼齊 y = 0 的網格地板
+    min_y = mesh.bounds[0][1]
+    mesh.apply_translation([0.0, -min_y, 0.0])
 
     return mesh
 
@@ -81,7 +87,7 @@ def main():
     parser.add_argument("input", help="輸入模型路徑 (.ply 或 .obj)")
     parser.add_argument("--out", required=True, help="輸出檔案前綴名稱（例如 bunny）")
     parser.add_argument("--res", type=int, default=64, help="3D 網格解析度（預設 64）")
-    parser.add_argument("--radius", type=float, default=1.2, help="正規化後的模型半徑（預設 1.2）")
+    parser.add_argument("--radius", type=float, default=2.0, help="正規化後的模型半徑（預設 2.0）")
     parser.add_argument("--padding", type=float, default=1.2, help="Bounding Box 四周緩衝距離（預設 1.2）")
     args = parser.parse_args()
 
