@@ -12,6 +12,9 @@
 #include "../src/particles.h"
 #include "../src/cpu_sim.h"
 
+#include "../src/sdf_loader.h"
+#include <string>
+
 
 const int MAX_PARTICLES = 1000000;
 
@@ -42,6 +45,19 @@ int main() {
 
     Vector3 spherePos = { 0.0f, 1.0f, 0.0f };
     float sphereRadius = 1.0f;
+
+    // 模型與 3D SDF 狀態
+    bool useCustomModel = false;
+    Model customModel = { 0 };
+    SdfVolume customSdf = {};
+
+    // UI 輸入框狀態
+    char modelNameInput[64] = "bunny";
+    bool textBoxEditMode = false;
+    std::string modelStatusText = "Active: Sphere";
+
+    bool requestImport = false;
+    bool requestReset = false;
 
     // ================= [初始化 Shader、SSBO 與空 VAO] =================
     char* compCode = LoadFileText("../../src/shaders/particles.comp"); 
@@ -77,7 +93,53 @@ int main() {
     
     // =========================================================================
 
+    
+
     while (!WindowShouldClose()) {
+
+        if (requestImport) { // importing custom model (moved outside UI to prevent crash)
+            requestImport = false;
+            std::string name(modelNameInput);
+            std::string objPath = "../../assets/models/" + name + ".glb";
+            std::string binPath = "../../assets/sdfs/" + name + ".bin";
+
+            if (FileExists(objPath.c_str()) && FileExists(binPath.c_str())) {
+                if (useCustomModel) {
+                    UnloadModel(customModel);
+                    UnloadSdfVolume(customSdf);
+                }
+
+                std::cout << "[DEBUG] 1. Loading OBJ..." << std::endl;
+                customModel = LoadModel(objPath.c_str());
+
+                std::cout << "[DEBUG] 2. Loading SDF..." << std::endl;
+                customSdf = LoadSdfVolume(binPath.c_str());
+
+                std::cout << "[DEBUG] 3. Done!" << std::endl;
+                if (customSdf.valid) {
+                    useCustomModel = true;
+                    modelStatusText = "Loaded: " + name;
+                } else {
+                    UnloadModel(customModel);
+                    useCustomModel = false;
+                    modelStatusText = "Error: SDF load failed";
+                }
+            } else {
+                modelStatusText = "Not found: " + name;
+            }
+        }
+
+        if (requestReset) {
+            requestReset = false;
+            if (useCustomModel) {
+                UnloadModel(customModel);
+                UnloadSdfVolume(customSdf);
+                useCustomModel = false;
+            }
+            modelStatusText = "Active: Sphere";
+        }
+
+
         // 按住滑鼠右鍵時才轉動鏡頭，避免拖拉 UI 拉桿時畫面亂轉
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             UpdateCamera(&camera, CAMERA_FREE);
@@ -85,7 +147,7 @@ int main() {
 
         int activeParticles = (int)particleCountSlider;
 
-        if (IsKeyPressed(KEY_TAB)) {
+        if (!textBoxEditMode && IsKeyPressed(KEY_TAB)) {
             useGPU = !useGPU;
             InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed);
             rlUpdateShaderBuffer(ssbo, cpuParticles.data(), MAX_PARTICLES * sizeof(Particle), 0);
@@ -127,7 +189,14 @@ int main() {
 
             BeginMode3D(camera);
                 DrawGrid(10, 1.0f); // floor
-                DrawSphere(spherePos, sphereRadius, RED); // object obstacle, currently red sphere
+
+                if (useCustomModel) {
+                    // 畫出載入的模型（加一層淡線框方便觀察輪廓）
+                    DrawModel(customModel, Vector3{ 0.0f, 0.0f, 0.0f }, 1.0f, LIGHTGRAY);
+                    DrawModelWires(customModel, Vector3{ 0.0f, 0.0f, 0.0f }, 1.0f, DARKGRAY);
+                } else {
+                    DrawSphere(spherePos, sphereRadius, RED); // object obstacle, currently red sphere
+                }
 
                 // ================= [繪製 GPU 粒子] =================
                 // 強制清空 Raylib 佇列，避免狀態衝突
@@ -160,17 +229,38 @@ int main() {
             EndMode3D();
 
             // ================= [UI 面板與數據顯示] =================
-            DrawRectangle(10, 10, 310, 220, Fade(DARKGRAY, 0.75f));
-            DrawRectangleLines(10, 10, 310, 220, GRAY);
+            DrawRectangle(10, 10, 310, 330, Fade(DARKGRAY, 0.75f));
+            DrawRectangleLines(10, 10, 310, 330, GRAY);
 
             DrawFPS(20, 20);
             DrawText(TextFormat("Mode: %s (Press TAB)", useGPU ? "GPU Compute" : "CPU Baseline"), 20, 45, 18, useGPU ? GREEN : ORANGE);
 
-            // 4 個控制拉桿
+            // 4 control slider
             GuiSliderBar({ 115, 100, 130, 20 }, "Particles", TextFormat("%d", activeParticles), &particleCountSlider, 1000.0f, (float)MAX_PARTICLES);
             GuiSliderBar({ 115, 130, 130, 20 }, "Speed", TextFormat("%.1f", flowSpeed), &flowSpeed, 0.0f, 15.0f);
             GuiSliderBar({ 115, 160, 130, 20 }, "NoiseScale", TextFormat("%.2f", noiseScale), &noiseScale, 0.1f, 5.0f);
             GuiSliderBar({ 115, 190, 130, 20 }, "CurlStr", TextFormat("%.2f", curlStrength), &curlStrength, 0.0f, 10.0f);
+
+            // Import model
+            DrawText("Model Name:", 20, 225, 14, LIGHTGRAY);
+            if (GuiTextBox({ 115, 220, 185, 25 }, modelNameInput, 64, textBoxEditMode)) {
+                textBoxEditMode = !textBoxEditMode;
+            }
+
+            // 按鈕 1：匯入指定名稱的 .glb 與 .bin
+            if (GuiButton({ 20, 255, 135, 30 }, "Import Model")) {
+                textBoxEditMode = false;
+                requestImport = true;
+            }
+
+            // 按鈕 2：切回原本的球體
+            if (GuiButton({ 165, 255, 135, 30 }, "Reset Sphere")) {
+                textBoxEditMode = false;
+                requestReset = true;
+            }
+
+            DrawText(modelStatusText.c_str(), 20, 298, 16, YELLOW);
+
             // =======================================================
 
         EndDrawing();
@@ -182,6 +272,11 @@ int main() {
     rlUnloadShaderProgram(computeProgram);
     UnloadShader(renderShader);
     // ===========================================================
+
+    if (useCustomModel) {
+        UnloadModel(customModel);
+        UnloadSdfVolume(customSdf);
+    }
 
     CloseWindow();
     return 0;

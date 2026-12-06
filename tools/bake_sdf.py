@@ -5,8 +5,8 @@ import numpy as np
 import trimesh
 from mesh_to_sdf import mesh_to_sdf
 
-
-# python tools/bake_sdf.py assets/raw_models/bun_zipper_res2.ply --out bunny --res 64
+# python tools/bake_sdf.py assets/raw_models/dragon_vrip_res3.ply --out dragon --res 64
+# python ../../tools/bake_sdf.py assets/raw_models/dragon_vrip_res3.ply --out dragon --res 64
 
 def load_and_normalize_mesh(input_path: str, target_radius: float = 1.2) -> trimesh.Trimesh:
     """讀取 .ply / .obj，補洞並正規化至原點與指定半徑範圍內。"""
@@ -88,10 +88,10 @@ def main():
     mesh = load_and_normalize_mesh(args.input, target_radius=args.radius)
 
     # 1. 輸出對齊後的 .obj 給 Raylib LoadModel 使用
-    obj_out_path = os.path.join("assets", "models", f"{args.out}.obj")
-    os.makedirs(os.path.dirname(obj_out_path), exist_ok=True)
-    mesh.export(obj_out_path)
-    print(f"已輸出正規化模型：{obj_out_path}")
+    model_out_path = os.path.join("assets", "models", f"{args.out}.glb")
+    os.makedirs(os.path.dirname(model_out_path), exist_ok=True)
+    mesh.export(model_out_path)
+    print(f"已輸出正規化模型：{model_out_path}")
 
     # 2. 烘焙並輸出 .bin 給 OpenGL GL_TEXTURE_3D 使用
     bbox_min, bbox_max, rgba_grid = bake_sdf_grid(mesh, args.res, padding=args.padding)
