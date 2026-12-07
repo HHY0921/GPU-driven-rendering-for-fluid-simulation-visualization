@@ -16,6 +16,10 @@ uniform float sphereRadius;
 
 uniform float flowSpeed;
 uniform int activeParticles;
+uniform int useCustomModel;
+uniform vec3 bboxMin;
+uniform vec3 bboxMax;
+layout(binding = 1) uniform sampler3D sdfTex;
 
 // these 2 parameters are passed from main.cpp
 // originally 1.0 and 1.5, can modify
@@ -31,6 +35,20 @@ float sdSphere(vec3 p, vec3 center, float radius) {
     return length(p - center) - radius;
 }
 
+vec4 sampleModelSDF(vec3 p) {
+    vec3 samplePos = clamp(p, bboxMin, bboxMax);
+    vec3 uvw = (samplePos - bboxMin) / (bboxMax - bboxMin);
+    vec4 surface = textureLod(sdfTex, uvw, 0.0);
+    if (any(notEqual(samplePos, p))) {
+        // Extend the distance continuously beyond the baked bounds without a collision normal.
+        return vec4(vec3(0.0), max(surface.a, 0.0) + length(p - samplePos));
+    }
+
+    float normalLength = length(surface.xyz);
+    surface.xyz = normalLength > 1e-5 ? surface.xyz / normalLength : vec3(0.0);
+    return surface;
+}
+
 float rand(inout uint seed) {
     seed = seed * 747796405u + 2891336453u;
     uint word = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
@@ -39,7 +57,6 @@ float rand(inout uint seed) {
 }
 
 
-const vec3 incomingVelocity = vec3(3.0, 0.0, 0.0);
 const float collisionMargin = 0.05;
 
 vec3 latticeNoise(ivec3 cell) {
@@ -65,7 +82,9 @@ vec3 vectorNoise(vec3 p) {
 
 vec3 noisePotential(vec3 p, float frequency) {
     // Fade the potential before taking its curl to preserve the divergence-free construction.
-    float distanceToSurface = sdSphere(p, sphereCenter, sphereRadius);
+    float distanceToSurface = useCustomModel != 0
+        ? sampleModelSDF(p).a
+        : sdSphere(p, sphereCenter, sphereRadius);
     float weight = smoothstep(0.0, 1.0 / frequency, distanceToSurface);
     vec3 drift = time * vec3(-0.25, 0.11, 0.08);
     return weight * vectorNoise(p * frequency + drift);
@@ -93,7 +112,26 @@ vec3 flowAroundSphere(vec3 p) {
         (vec3(flowSpeed,0,0) - 3.0 * normal * dot(vec3(flowSpeed,0,0), normal));
 }
 
-void resolveSphereCollision(inout vec3 pos, inout vec3 vel) {
+vec3 flowAroundObject(vec3 p) {
+    if (useCustomModel == 0) return flowAroundSphere(p);
+
+    vec3 wind = vec3(flowSpeed, 0.0, 0.0);
+    vec4 surface = sampleModelSDF(p);
+    float surfaceWeight = 1.0 - smoothstep(collisionMargin, 0.5, surface.a);
+    float inwardSpeed = min(dot(wind, surface.xyz), 0.0);
+    return wind - surfaceWeight * inwardSpeed * surface.xyz;
+}
+
+void resolveObjectCollision(inout vec3 pos, inout vec3 vel) {
+    if (useCustomModel != 0) {
+        vec4 surface = sampleModelSDF(pos);
+        if (surface.a < collisionMargin && dot(surface.xyz, surface.xyz) > 0.0) {
+            pos += surface.xyz * (collisionMargin - surface.a);
+            vel -= surface.xyz * min(dot(vel, surface.xyz), 0.0);
+        }
+        return;
+    }
+
     float dist = sdSphere(pos, sphereCenter, sphereRadius);
     if (dist >= collisionMargin) return;
 
@@ -111,11 +149,13 @@ void main() {
     vec3 pos = particles[idx].position.xyz;
     vec3 vel = particles[idx].velocity.xyz;
 
-    vec3 targetVel = flowAroundSphere(pos) + curlStrength * curlNoise(pos);
-    // vec3 targetVel = flowAroundSphere(pos);
+    vec3 targetVel = flowAroundObject(pos);
+    if (curlStrength != 0.0) {
+        targetVel += curlStrength * curlNoise(pos);
+    }
     vel = mix(vel, targetVel, 2.0 * dt);
     pos += vel * dt;
-    resolveSphereCollision(pos, vel);
+    resolveObjectCollision(pos, vel);
 
     // 邊界重生（飛太遠就回到左側風口）
     if (pos.x > 8.0) {

@@ -11,3 +11,4 @@ struct SdfVolume {
 // 讀取 bake_sdf.py 產出的 .bin 並建立 OpenGL GL_TEXTURE_3D (RGBA16F, LINEAR, CLAMP_TO_EDGE)
 SdfVolume LoadSdfVolume(const char* binPath);
 void UnloadSdfVolume(SdfVolume& vol);
+void BindSdfTexture(unsigned int texId);
