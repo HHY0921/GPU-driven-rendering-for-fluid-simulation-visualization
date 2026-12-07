@@ -99,3 +99,7 @@ void UnloadSdfVolume(SdfVolume& vol) {
     }
     vol = {};
 }
+
+void BindSdfTexture(unsigned int texId) {
+    glBindTexture(GL_TEXTURE_3D, texId);
+}

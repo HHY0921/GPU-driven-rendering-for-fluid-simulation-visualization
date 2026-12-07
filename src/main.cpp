@@ -87,6 +87,10 @@ int main() {
 
     int flowSpeedLoc = rlGetLocationUniform(computeProgram, "flowSpeed");
     int activeParticlesLoc = rlGetLocationUniform(computeProgram, "activeParticles");
+    constexpr int sdfTextureSlot = 1; // Matches sdfTex's binding in particles.comp.
+    int useCustomModelLoc = rlGetLocationUniform(computeProgram, "useCustomModel");
+    int bboxMinLoc = rlGetLocationUniform(computeProgram, "bboxMin");
+    int bboxMaxLoc = rlGetLocationUniform(computeProgram, "bboxMax");
 
     int viewLoc = GetShaderLocation(renderShader, "matView");
     int projLoc = GetShaderLocation(renderShader, "matProj");
@@ -170,12 +174,24 @@ int main() {
             rlSetUniform(flowSpeedLoc, &flowSpeed, RL_SHADER_UNIFORM_FLOAT, 1);
             rlSetUniform(activeParticlesLoc, &activeParticles, RL_SHADER_UNIFORM_INT, 1);
             rlBindShaderBuffer(ssbo, 0);
+            int modelMode = (useCustomModel && customSdf.valid) ? 1 : 0;
+            rlSetUniform(useCustomModelLoc, &modelMode, RL_SHADER_UNIFORM_INT, 1);
+            if (modelMode != 0) {
+                rlSetUniform(bboxMinLoc, customSdf.bboxMin, RL_SHADER_UNIFORM_VEC3, 1);
+                rlSetUniform(bboxMaxLoc, customSdf.bboxMax, RL_SHADER_UNIFORM_VEC3, 1);
+                rlActiveTextureSlot(sdfTextureSlot);
+                BindSdfTexture(customSdf.texId);
+            }
 
             // activate GPU parallel（round up to ensure all particles included
             // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
             // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
             // 24 + 4 + 12 + 128 = 168 bytes per frame
             rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1);
+            if (modelMode != 0) {
+                BindSdfTexture(0);
+                rlActiveTextureSlot(0);
+            }
             rlDisableShader();
         }else{
             // after CPU compute the coordinate -> send all of them to GPU
