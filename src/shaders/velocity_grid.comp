@@ -1,0 +1,117 @@
+#version 430 core
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+
+layout(rgba16f, binding = 0) writeonly uniform image3D velocityGrid;
+layout(binding = 1) uniform sampler3D sdfTex;
+
+uniform vec3 sphereCenter;
+uniform float sphereRadius;
+uniform float flowSpeed;
+uniform int useCustomModel;
+uniform vec3 bboxMin;
+uniform vec3 bboxMax;
+uniform float noiseScale;
+uniform float curlStrength;
+uniform float time;
+
+const float collisionMargin = 0.05;
+const vec3 GRID_MIN = vec3(-8.0, -1.0, -4.0);
+const vec3 GRID_MAX = vec3( 8.0,  7.0,  4.0);
+
+float sdSphere(vec3 p, vec3 center, float radius) {
+    return length(p - center) - radius;
+}
+
+vec4 sampleModelSDF(vec3 p) {
+    vec3 samplePos = clamp(p, bboxMin, bboxMax);
+    vec3 uvw = (samplePos - bboxMin) / (bboxMax - bboxMin);
+    vec4 surface = textureLod(sdfTex, uvw, 0.0);
+    if (any(notEqual(samplePos, p))) {
+        return vec4(vec3(0.0), max(surface.a, 0.0) + length(p - samplePos));
+    }
+    float normalLength = length(surface.xyz);
+    surface.xyz = normalLength > 1e-5 ? surface.xyz / normalLength : vec3(0.0);
+    return surface;
+}
+
+float rand(inout uint seed) {
+    seed = seed * 747796405u + 2891336453u;
+    uint word = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+    word = (word >> 22u) ^ word;
+    return float(word) / 4294967295.0;
+}
+
+vec3 latticeNoise(ivec3 cell) {
+    uvec3 key = uvec3(cell);
+    uint seed = (key.x * 73856093u) ^ (key.y * 19349663u) ^ (key.z * 83492791u);
+    return 2.0 * vec3(rand(seed), rand(seed), rand(seed)) - 1.0;
+}
+
+vec3 vectorNoise(vec3 p) {
+    ivec3 cell = ivec3(floor(p));
+    vec3 f = fract(p);
+    vec3 w = f * f * f * (f * (6.0 * f - 15.0) + 10.0);
+
+    vec3 lowYLowZ  = mix(latticeNoise(cell),                   latticeNoise(cell + ivec3(1, 0, 0)), w.x);
+    vec3 highYLowZ = mix(latticeNoise(cell + ivec3(0, 1, 0)),  latticeNoise(cell + ivec3(1, 1, 0)), w.x);
+    vec3 lowYHighZ = mix(latticeNoise(cell + ivec3(0, 0, 1)),  latticeNoise(cell + ivec3(1, 0, 1)), w.x);
+    vec3 highYHighZ= mix(latticeNoise(cell + ivec3(0, 1, 1)),  latticeNoise(cell + ivec3(1, 1, 1)), w.x);
+    return mix(mix(lowYLowZ, highYLowZ, w.y), mix(lowYHighZ, highYHighZ, w.y), w.z);
+}
+
+vec3 noisePotential(vec3 p, float frequency) {
+    float distanceToSurface = useCustomModel != 0
+        ? sampleModelSDF(p).a
+        : sdSphere(p, sphereCenter, sphereRadius);
+    float weight = smoothstep(0.0, 1.0 / frequency, distanceToSurface);
+    vec3 drift = time * vec3(-0.25, 0.11, 0.08);
+    return weight * vectorNoise(p * frequency + drift);
+}
+
+vec3 curlNoise(vec3 p) {
+    float frequency = max(noiseScale, 0.001);
+    float stepSize = 0.01 / frequency;
+    vec3 dx = vec3(stepSize, 0.0, 0.0);
+    vec3 dy = vec3(0.0, stepSize, 0.0);
+    vec3 dz = vec3(0.0, 0.0, stepSize);
+    vec3 dX = noisePotential(p + dx, frequency) - noisePotential(p - dx, frequency);
+    vec3 dY = noisePotential(p + dy, frequency) - noisePotential(p - dy, frequency);
+    vec3 dZ = noisePotential(p + dz, frequency) - noisePotential(p - dz, frequency);
+    return vec3(dY.z - dZ.y, dZ.x - dX.z, dX.y - dY.x) / (2.0 * stepSize * frequency);
+}
+
+vec3 flowAroundSphere(vec3 p) {
+    vec3 offset = p - sphereCenter;
+    float distanceToCenter = length(offset);
+    vec3 normal = offset / max(distanceToCenter, 0.0001);
+    float ratio = sphereRadius / max(max(distanceToCenter, sphereRadius), 0.0001);
+    return vec3(flowSpeed, 0.0, 0.0) + 0.5 * ratio * ratio * ratio *
+        (vec3(flowSpeed, 0.0, 0.0) - 3.0 * normal * dot(vec3(flowSpeed, 0.0, 0.0), normal));
+}
+
+vec3 flowAroundObject(vec3 p) {
+    if (useCustomModel == 0) return flowAroundSphere(p);
+
+    vec3 wind = vec3(flowSpeed, 0.0, 0.0);
+    vec4 surface = sampleModelSDF(p);
+    float surfaceWeight = 1.0 - smoothstep(collisionMargin, 0.5, surface.a);
+    float inwardSpeed = min(dot(wind, surface.xyz), 0.0);
+    return wind - surfaceWeight * inwardSpeed * surface.xyz;
+}
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 gridSize = imageSize(velocityGrid);
+    if (any(greaterThanEqual(gid, gridSize))) return;
+
+    // 將 Voxel 中心點轉為世界座標
+    vec3 uvw = (vec3(gid) + 0.5) / vec3(gridSize);
+    vec3 pos = mix(GRID_MIN, GRID_MAX, uvw);
+
+    vec3 targetVel = flowAroundObject(pos);
+    if (curlStrength != 0.0) {
+        targetVel += curlStrength * curlNoise(pos);
+    }
+
+    imageStore(velocityGrid, gid, vec4(targetVel, 0.0));
+}

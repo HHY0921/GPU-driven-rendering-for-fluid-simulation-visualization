@@ -27,6 +27,7 @@ FetchContent_MakeAvailable(raygui)
 add_executable(${PROJECT_NAME} 
     src/main.cpp
     src/sdf_loader.cpp
+    src/indirect_draw.cpp
 )
 
 # link Raylib

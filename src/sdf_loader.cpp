@@ -19,6 +19,16 @@
 #define GL_RGBA16F 0x881A
 #endif
 
+#ifndef GL_WRITE_ONLY
+#define GL_WRITE_ONLY 0x88B9
+#endif
+#ifndef GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+#define GL_SHADER_IMAGE_ACCESS_BARRIER_BIT 0x00000020
+#endif
+#ifndef GL_TEXTURE_FETCH_BARRIER_BIT
+#define GL_TEXTURE_FETCH_BARRIER_BIT 0x00000008
+#endif
+
 typedef void (APIENTRY* PFNGLTEXIMAGE3DPROC)(
     GLenum target, GLint level, GLint internalformat,
     GLsizei width, GLsizei height, GLsizei depth,
@@ -102,4 +112,50 @@ void UnloadSdfVolume(SdfVolume& vol) {
 
 void BindSdfTexture(unsigned int texId) {
     glBindTexture(GL_TEXTURE_3D, texId);
+}
+
+
+typedef void (APIENTRY* PFNGLBINDIMAGETEXTUREPROC)(
+    GLuint unit, GLuint texture, GLint level, GLboolean layered,
+    GLint layer, GLenum access, GLenum format
+);
+typedef void (APIENTRY* PFNGLMEMORYBARRIERPROC)(GLbitfield barriers);
+
+unsigned int CreateVelocityGrid3D(int width, int height, int depth) {
+    auto glTexImage3D = (PFNGLTEXIMAGE3DPROC)wglGetProcAddress("glTexImage3D");
+    if (!glTexImage3D) return 0;
+
+    GLuint texId = 0;
+    glGenTextures(1, &texId);
+    glBindTexture(GL_TEXTURE_3D, texId);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA16F, width, height, depth, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glBindTexture(GL_TEXTURE_3D, 0);
+    return texId;
+}
+
+void BindVelocityGridImage(unsigned int texId, int unit) {
+    static auto pGlBindImageTexture = (PFNGLBINDIMAGETEXTUREPROC)wglGetProcAddress("glBindImageTexture");
+    if (pGlBindImageTexture) {
+        // 3D Texture 的 layered 參數必須為 GL_TRUE
+        pGlBindImageTexture(unit, texId, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    }
+}
+
+void MemoryBarrierForVelocityGrid() {
+    static auto pGlMemoryBarrier = (PFNGLMEMORYBARRIERPROC)wglGetProcAddress("glMemoryBarrier");
+    if (pGlMemoryBarrier) {
+        pGlMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    }
+}
+
+void UnloadTexture3D(unsigned int texId) {
+    if (texId != 0) {
+        GLuint id = texId;
+        glDeleteTextures(1, &id);
+    }
 }
