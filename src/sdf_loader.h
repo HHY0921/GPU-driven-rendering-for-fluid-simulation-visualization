@@ -12,3 +12,8 @@ struct SdfVolume {
 SdfVolume LoadSdfVolume(const char* binPath);
 void UnloadSdfVolume(SdfVolume& vol);
 void BindSdfTexture(unsigned int texId);
+
+unsigned int CreateVelocityGrid3D(int width, int height, int depth);
+void BindVelocityGridImage(unsigned int texId, int unit);
+void MemoryBarrierForVelocityGrid();
+void UnloadTexture3D(unsigned int texId);

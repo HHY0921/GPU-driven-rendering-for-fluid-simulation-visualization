@@ -16,8 +16,8 @@ inline void InitParticles(std::vector<Particle>& particles, int count, float flo
     for (int i = 0; i < count; i++) {
         particles[i].position = {
             (float)GetRandomValue(-800, 800) / 100.0f,
-            (float)GetRandomValue(-200, 400) / 100.0f,
-            (float)GetRandomValue(-300, 300) / 100.0f,
+            (float)GetRandomValue(-100, 700) / 100.0f,
+            (float)GetRandomValue(-400, 400) / 100.0f,
             1.0f
         };
         particles[i].velocity = { flowSpeed, 0.0f, 0.0f, 0.0f };

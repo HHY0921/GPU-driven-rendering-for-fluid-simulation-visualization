@@ -5,16 +5,23 @@ import numpy as np
 import trimesh
 from mesh_to_sdf import mesh_to_sdf
 
-# python tools/bake_sdf.py assets/raw_models/bun_zipper_res2.ply --out bunny --res 64
+# python tools/bake_sdf.py assets/raw_models/bun_zipper_res2.ply --out bunny --res 64 --radius 4.0
 # python tools/bake_sdf.py assets/raw_models/dragon_vrip_res3.ply --out dragon --res 64
 # python tools/bake_sdf.py assets/raw_models/cow_frame_test.glb --out cow --res 64
-# dragon_vrip_res3
+# python tools/bake_sdf.py assets/raw_models/cow_3d.glb --out cow --res 64 --radius 4.0
+# python tools/bake_sdf.py assets/raw_models/hatsune_miku.glb --out miku --res 64 --radius 4.0
+# python tools/bake_sdf.py assets/raw_models/suwako_fumo.glb --out fumo --res 64 --radius 3.5
+# python tools/bake_sdf.py assets/raw_models/cow_3d.glb --out cow --res 64 --radius 4.0
+# realistic_cow_3d_model_free
+# 
 
 def load_and_normalize_mesh(input_path: str, target_radius: float = 2.0) -> trimesh.Trimesh:
     """load .ply/.obj/glb files, fill holes and normalize size and coordinates """
     mesh = trimesh.load(input_path, force="mesh")
     if isinstance(mesh, trimesh.Scene):
-        mesh = trimesh.util.concatenate(tuple(mesh.geometry.values()))
+        # mesh = trimesh.util.concatenate(tuple(mesh.geometry.values()))
+        # dump(concatenate=True) 會先套用各子部件的旋轉與位移矩陣再合併，避免零件散開錯位
+        mesh = mesh.dump(concatenate=True)
 
     # 嘗試補洞並修正法線方向（針對像 Stanford Bunny 這類底部有小破洞的模型）
     trimesh.repair.fill_holes(mesh)
@@ -53,8 +60,16 @@ def bake_sdf_grid(mesh: trimesh.Trimesh, res: int, padding: float = 1.2):
     query_points = np.stack([xx, yy, zz], axis=-1).reshape(-1, 3)
 
     print(f"正在計算 {res}x{res}x{res} ({len(query_points)} 個 Voxel) 的符號距離場...")
+
+    # 剝離 .glb 的材質、貼圖與 UV，只保留純頂點與面，避免 pyrender 上傳貼圖時觸發 PyOpenGL 報錯
+    geom_mesh = trimesh.Trimesh(
+        vertices=np.asarray(mesh.vertices, dtype=np.float32),
+        faces=np.asarray(mesh.faces, dtype=np.int32),
+        process=False
+    )
+
     # sign_method='depth' 對非完全水密的模型（如 Stanford Bunny）較穩定
-    sdf_flat = mesh_to_sdf(mesh, query_points, surface_point_method="scan", sign_method="depth")
+    sdf_flat = mesh_to_sdf(geom_mesh, query_points, surface_point_method="scan", sign_method="depth")
     sdf_grid = sdf_flat.reshape(res, res, res).astype(np.float32)
 
     # 用中心差分計算 3D 梯度作為表面法線 (nx, ny, nz)

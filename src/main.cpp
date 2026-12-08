@@ -13,6 +13,9 @@
 #include "../src/cpu_sim.h"
 
 #include "../src/sdf_loader.h"
+#include "../src/indirect_draw.h"
+
+#include <cmath>
 #include <string>
 
 
@@ -21,6 +24,32 @@ const int MAX_PARTICLES = 1000000;
 // const int NUM_PARTICLES = 100000; // fps dropped to ~50 at 2 million particles and ~30 at 3 million
 // const float NOISE_SCALE = 1.0;
 // const float CURL_STRENGTH = 1.5;
+
+// 從 View-Projection 矩陣萃取 6 個朝內的正規化視錐平面 (Left, Right, Bottom, Top, Near, Far)
+void ExtractFrustumPlanes(const Camera3D& camera, Vector4 planes[6]) {
+    Matrix view = GetCameraMatrix(camera);
+    double aspect = (double)GetScreenWidth() / (double)GetScreenHeight();
+    Matrix proj = MatrixPerspective(camera.fovy * DEG2RAD, aspect, 0.01, 1000.0);
+    Matrix vp = MatrixMultiply(view, proj);
+
+    // Raylib Matrix 結構中，m0, m4, m8, m12 為第 0 列 (Row 0)，以此類推
+    planes[0] = { vp.m3 + vp.m0, vp.m7 + vp.m4, vp.m11 + vp.m8,  vp.m15 + vp.m12 }; // Left
+    planes[1] = { vp.m3 - vp.m0, vp.m7 - vp.m4, vp.m11 - vp.m8,  vp.m15 - vp.m12 }; // Right
+    planes[2] = { vp.m3 + vp.m1, vp.m7 + vp.m5, vp.m11 + vp.m9,  vp.m15 + vp.m13 }; // Bottom
+    planes[3] = { vp.m3 - vp.m1, vp.m7 - vp.m5, vp.m11 - vp.m9,  vp.m15 - vp.m13 }; // Top
+    planes[4] = { vp.m3 + vp.m2, vp.m7 + vp.m6, vp.m11 + vp.m10, vp.m15 + vp.m14 }; // Near
+    planes[5] = { vp.m3 - vp.m2, vp.m7 - vp.m6, vp.m11 - vp.m10, vp.m15 - vp.m14 }; // Far
+
+    for (int i = 0; i < 6; i++) {
+        float len = std::sqrt(planes[i].x * planes[i].x + planes[i].y * planes[i].y + planes[i].z * planes[i].z);
+        if (len > 1e-6f) {
+            planes[i].x /= len;
+            planes[i].y /= len;
+            planes[i].z /= len;
+            planes[i].w /= len;
+        }
+    }
+}
 
 int main() {
     InitWindow(1280, 720, "GPU-Driven Fluid Simulation");
@@ -65,6 +94,14 @@ int main() {
     unsigned int computeProgram = rlLoadComputeShaderProgram(compShader);
     UnloadFileText(compCode);
 
+    // pass 1 compute shader 
+    char* gridCompCode = LoadFileText("../../src/shaders/velocity_grid.comp");
+    unsigned int gridCompShader = rlCompileShader(gridCompCode, RL_COMPUTE_SHADER);
+    unsigned int gridProgram = rlLoadComputeShaderProgram(gridCompShader);
+    UnloadFileText(gridCompCode);
+
+    unsigned int velocityGridTex = CreateVelocityGrid3D(64, 32, 32);
+
     // 渲染用 Shader
     Shader renderShader = LoadShader("../../src/shaders/particles.vert", "../../src/shaders/particles.frag");
 
@@ -75,8 +112,17 @@ int main() {
     unsigned int ssbo = rlLoadShaderBuffer(MAX_PARTICLES * sizeof(Particle), cpuParticles.data(), RL_DYNAMIC_COPY);
     unsigned int emptyVAO = rlLoadVertexArray(); // 建立空的 VAO（OpenGL 4.3 Core Profile 繪製時強制需要綁定一個 VAO）
 
+    unsigned int visibleIndicesSSBO = rlLoadShaderBuffer(MAX_PARTICLES * sizeof(uint32_t), nullptr, RL_DYNAMIC_COPY);
+    DrawArraysIndirectCommand initCmd = { 3, 0, 0, 0 };
+    unsigned int indirectCmdBuffer = rlLoadShaderBuffer(sizeof(DrawArraysIndirectCommand), &initCmd, RL_DYNAMIC_DRAW);
+
+    // 新增 Uniform 位置
+    
 
     // 預先取得 Compute Shader 的 Uniform 位置
+    int frustumPlanesLoc = rlGetLocationUniform(computeProgram, "frustumPlanes");
+    int useCullingLoc = GetShaderLocation(renderShader, "useCulling");
+
     int dtLoc = rlGetLocationUniform(computeProgram, "dt");
     int sphereCenterLoc = rlGetLocationUniform(computeProgram, "sphereCenter");
     int sphereRadiusLoc = rlGetLocationUniform(computeProgram, "sphereRadius");
@@ -94,6 +140,17 @@ int main() {
 
     int viewLoc = GetShaderLocation(renderShader, "matView");
     int projLoc = GetShaderLocation(renderShader, "matProj");
+
+    // pass 1 uniform location
+    int gSphereCenterLoc   = rlGetLocationUniform(gridProgram, "sphereCenter");
+    int gSphereRadiusLoc   = rlGetLocationUniform(gridProgram, "sphereRadius");
+    int gFlowSpeedLoc      = rlGetLocationUniform(gridProgram, "flowSpeed");
+    int gUseCustomModelLoc = rlGetLocationUniform(gridProgram, "useCustomModel");
+    int gBboxMinLoc        = rlGetLocationUniform(gridProgram, "bboxMin");
+    int gBboxMaxLoc        = rlGetLocationUniform(gridProgram, "bboxMax");
+    int gNoiseLoc          = rlGetLocationUniform(gridProgram, "noiseScale");
+    int gCurlLoc           = rlGetLocationUniform(gridProgram, "curlStrength");
+    int gTimeLoc           = rlGetLocationUniform(gridProgram, "time");
     
     // =========================================================================
 
@@ -163,19 +220,59 @@ int main() {
         float elapsedTime = (float)GetTime();
 
 
-        if (useGPU) {
+        if (useGPU) {// activate GPU parallel（round up to ensure all particles included
+            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
+            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
+            // 24 + 4 + 12 + 128 = 168 bytes per frame (NEED RECALCULATION)
+            int modelMode = (useCustomModel && customSdf.valid) ? 1 : 0;
+            rlEnableShader(gridProgram);
+            rlSetUniform(gSphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
+            rlSetUniform(gSphereRadiusLoc, &sphereRadius, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(gFlowSpeedLoc, &flowSpeed, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(gUseCustomModelLoc, &modelMode, RL_SHADER_UNIFORM_INT, 1);
+            rlSetUniform(gNoiseLoc, &noiseScale, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(gCurlLoc, &curlStrength, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(gTimeLoc, &elapsedTime, RL_SHADER_UNIFORM_FLOAT, 1);
+
+            BindVelocityGridImage(velocityGridTex, 0);
+
+            if (modelMode != 0) {
+                rlSetUniform(gBboxMinLoc, customSdf.bboxMin, RL_SHADER_UNIFORM_VEC3, 1);
+                rlSetUniform(gBboxMaxLoc, customSdf.bboxMax, RL_SHADER_UNIFORM_VEC3, 1);
+                rlActiveTextureSlot(sdfTextureSlot);
+                BindSdfTexture(customSdf.texId);
+            }
+
+            rlComputeShaderDispatch(8, 8, 8);
+            MemoryBarrierForVelocityGrid(); // 等待 3D 速度場寫入完成
+            rlDisableShader();
+
+            // ================= [Pass 2: 粒子查表更新 + Frustum Culling] =================
+
+            // 每幀開始前將 instanceCount 歸零
+            DrawArraysIndirectCommand resetCmd = { 3, 0, 0, 0 };
+            rlUpdateShaderBuffer(indirectCmdBuffer, &resetCmd, sizeof(DrawArraysIndirectCommand), 0);
+
+            // 計算攝影機 6 個視錐平面
+            Vector4 frustumPlanes[6];
+            ExtractFrustumPlanes(camera, frustumPlanes);
+
             rlEnableShader(computeProgram);
             rlSetUniform(dtLoc, &dt, RL_SHADER_UNIFORM_FLOAT, 1);
             rlSetUniform(sphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
             rlSetUniform(sphereRadiusLoc, &sphereRadius, RL_SHADER_UNIFORM_FLOAT, 1);
             rlSetUniform(timeLoc, &elapsedTime, RL_SHADER_UNIFORM_FLOAT, 1);
-            rlSetUniform(noiseLoc, &noiseScale, RL_SHADER_UNIFORM_FLOAT, 1);
-            rlSetUniform(curlLoc, &curlStrength, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(noiseLoc, &noiseScale, RL_SHADER_UNIFORM_FLOAT, 1); // no noise?
+            rlSetUniform(curlLoc, &curlStrength, RL_SHADER_UNIFORM_FLOAT, 1); // no curl?
             rlSetUniform(flowSpeedLoc, &flowSpeed, RL_SHADER_UNIFORM_FLOAT, 1);
             rlSetUniform(activeParticlesLoc, &activeParticles, RL_SHADER_UNIFORM_INT, 1);
-            rlBindShaderBuffer(ssbo, 0);
-            int modelMode = (useCustomModel && customSdf.valid) ? 1 : 0;
+            rlSetUniform(frustumPlanesLoc, frustumPlanes, RL_SHADER_UNIFORM_VEC4, 6);
             rlSetUniform(useCustomModelLoc, &modelMode, RL_SHADER_UNIFORM_INT, 1);
+
+            rlBindShaderBuffer(ssbo, 0);
+            rlBindShaderBuffer(visibleIndicesSSBO, 1);
+            rlBindShaderBuffer(indirectCmdBuffer, 2);
+
             if (modelMode != 0) {
                 rlSetUniform(bboxMinLoc, customSdf.bboxMin, RL_SHADER_UNIFORM_VEC3, 1);
                 rlSetUniform(bboxMaxLoc, customSdf.bboxMax, RL_SHADER_UNIFORM_VEC3, 1);
@@ -183,15 +280,19 @@ int main() {
                 BindSdfTexture(customSdf.texId);
             }
 
-            // activate GPU parallel（round up to ensure all particles included
-            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
-            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
-            // 24 + 4 + 12 + 128 = 168 bytes per frame
+            // 綁定 Pass 1 算好的 3D 速度場到 binding = 2
+            rlActiveTextureSlot(2);
+            BindSdfTexture(velocityGridTex);
+
             rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1);
+            MemoryBarrierForIndirectDraw(); // 等待 GPU 寫入完成
+
+            BindSdfTexture(0);
             if (modelMode != 0) {
+                rlActiveTextureSlot(sdfTextureSlot);
                 BindSdfTexture(0);
-                rlActiveTextureSlot(0);
             }
+            rlActiveTextureSlot(0);
             rlDisableShader();
         }else{
             // after CPU compute the coordinate -> send all of them to GPU
@@ -230,11 +331,21 @@ int main() {
                 rlEnableShader(renderShader.id);
                 rlSetUniformMatrix(viewLoc, view);
                 rlSetUniformMatrix(projLoc, proj);
+                int cullingFlag = useGPU ? 1 : 0;
+                rlSetUniform(useCullingLoc, &cullingFlag, RL_SHADER_UNIFORM_INT, 1);
+
                 rlBindShaderBuffer(ssbo, 0);
+                rlBindShaderBuffer(visibleIndicesSSBO, 1);
                 rlEnableVertexArray(emptyVAO);
 
+                if (useGPU) {
+                    DrawParticlesIndirect(indirectCmdBuffer);
+                } else {
+                    rlDrawVertexArray(0, activeParticles * 3);
+                }
+
                 // 繪製所有粒子（每顆 3 個頂點）
-                rlDrawVertexArray(0, activeParticles * 3);
+                // rlDrawVertexArray(0, activeParticles * 3);
 
                 // 還原狀態，避免影響後面的 DrawFPS 與文字
                 rlDisableVertexArray();
@@ -284,8 +395,12 @@ int main() {
 
     // ================= [釋放 GPU 資源] =================
     rlUnloadShaderBuffer(ssbo);
+    rlUnloadShaderBuffer(visibleIndicesSSBO);
+    rlUnloadShaderBuffer(indirectCmdBuffer);
     rlUnloadVertexArray(emptyVAO);
     rlUnloadShaderProgram(computeProgram);
+    rlUnloadShaderProgram(gridProgram);
+    UnloadTexture3D(velocityGridTex);
     UnloadShader(renderShader);
     // ===========================================================
 
