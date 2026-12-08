@@ -94,7 +94,7 @@ vec3 flowAroundObject(vec3 p) {
 
     vec3 wind = vec3(flowSpeed, 0.0, 0.0);
     vec4 surface = sampleModelSDF(p);
-    float surfaceWeight = 1.0 - smoothstep(collisionMargin, 0.5, surface.a);
+    float surfaceWeight = 1.0 - smoothstep(collisionMargin, 1.5, surface.a);
     float inwardSpeed = min(dot(wind, surface.xyz), 0.0);
     return wind - surfaceWeight * inwardSpeed * surface.xyz;
 }

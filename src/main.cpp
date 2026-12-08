@@ -220,7 +220,10 @@ int main() {
         float elapsedTime = (float)GetTime();
 
 
-        if (useGPU) {
+        if (useGPU) {// activate GPU parallel（round up to ensure all particles included
+            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
+            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
+            // 24 + 4 + 12 + 128 = 168 bytes per frame (NEED RECALCULATION)
             int modelMode = (useCustomModel && customSdf.valid) ? 1 : 0;
             rlEnableShader(gridProgram);
             rlSetUniform(gSphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
@@ -281,10 +284,6 @@ int main() {
             rlActiveTextureSlot(2);
             BindSdfTexture(velocityGridTex);
 
-            // activate GPU parallel（round up to ensure all particles included
-            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
-            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
-            // 24 + 4 + 12 + 128 = 168 bytes per frame
             rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1);
             MemoryBarrierForIndirectDraw(); // 等待 GPU 寫入完成
 
