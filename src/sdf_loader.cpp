@@ -5,7 +5,7 @@
 #include <vector>
 #include <iostream>
 
-// OpenGL 1.2+ / 3.0+ 常數定義（標準 Windows gl.h 僅含 1.1）
+// OpenGL 1.2+ / 3.0+ parameters
 #ifndef GL_TEXTURE_3D
 #define GL_TEXTURE_3D 0x806F
 #endif
@@ -46,14 +46,14 @@ SdfVolume LoadSdfVolume(const char* binPath) {
 
     std::ifstream file(binPath, std::ios::binary);
     if (!file.is_open()) {
-        std::cerr << "[SDF] 無法開啟檔案: " << binPath << std::endl;
+        std::cerr << "[SDF] UNABLE TO OPEN FILE: " << binPath << std::endl;
         return vol;
     }
 
     SdfHeader header = {};
     file.read(reinterpret_cast<char*>(&header), sizeof(SdfHeader));
     if (!file || header.res <= 0) {
-        std::cerr << "[SDF] 檔頭格式錯誤: " << binPath << std::endl;
+        std::cerr << "[SDF] INCORRECT HEADER FORMAT: " << binPath << std::endl;
         return vol;
     }
 
@@ -61,13 +61,13 @@ SdfVolume LoadSdfVolume(const char* binPath) {
     std::vector<float> data(voxelCount * 4);
     file.read(reinterpret_cast<char*>(data.data()), data.size() * sizeof(float));
     if (!file) {
-        std::cerr << "[SDF] 檔案資料不完整: " << binPath << std::endl;
+        std::cerr << "[SDF] FILE DATA INCOMPLETE: " << binPath << std::endl;
         return vol;
     }
 
     auto glTexImage3D = (PFNGLTEXIMAGE3DPROC)wglGetProcAddress("glTexImage3D");
     if (!glTexImage3D) {
-        std::cerr << "[SDF] 無法載入 glTexImage3D 函式指標" << std::endl;
+        std::cerr << "[SDF] UNABLE TO LOAD glTexImage3D FUNCTION POINTER" << std::endl;
         return vol;
     }
 
@@ -75,7 +75,7 @@ SdfVolume LoadSdfVolume(const char* binPath) {
     glGenTextures(1, &texId);
     glBindTexture(GL_TEXTURE_3D, texId);
 
-    // 三線性內插 + 邊界夾緊（避免邊緣取樣出錯）
+    // trilinear interpolation 
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -141,7 +141,7 @@ unsigned int CreateVelocityGrid3D(int width, int height, int depth) {
 void BindVelocityGridImage(unsigned int texId, int unit) {
     static auto pGlBindImageTexture = (PFNGLBINDIMAGETEXTUREPROC)wglGetProcAddress("glBindImageTexture");
     if (pGlBindImageTexture) {
-        // 3D Texture 的 layered 參數必須為 GL_TRUE
+        // 3D Texture's layered parameter should be GL_TRUE
         pGlBindImageTexture(unit, texId, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     }
 }

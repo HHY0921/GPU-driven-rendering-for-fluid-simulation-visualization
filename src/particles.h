@@ -6,11 +6,10 @@
 // instead we use vec4 and put last element in the vector as null/other function
 // don't need color since speed represent color
 struct Particle {
-    Vector4 position; // xyz: 位置, w: 保留
-    Vector4 velocity; // xyz: 速度, w: 保留
+    Vector4 position; 
+    Vector4 velocity; 
 };
 
-// 初始化或重置所有粒子
 inline void InitParticles(std::vector<Particle>& particles, int count, float flowSpeed,
                             float nozzleWidth, float nozzleCenterY, float nozzleCenterZ) {
     particles.resize(count);

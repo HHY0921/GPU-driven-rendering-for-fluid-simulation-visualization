@@ -25,11 +25,11 @@ void main() {
     int corner;
 
     if (useCulling != 0) {
-        // GPU Indirect 模式：每個 Instance 代表 1 顆可見粒子，頂點 0~2 構成三角形
+        // GPU indirect：every instance means 1 particle
         pIdx = visibleIndices[gl_InstanceID];
         corner = gl_VertexID;
     } else {
-        // CPU 模式維持原本索引方式
+        // CPU mode
         pIdx = uint(gl_VertexID / 3);
         corner = gl_VertexID % 3;
     }

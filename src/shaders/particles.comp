@@ -79,7 +79,7 @@ void resolveObjectCollision(inout vec3 pos, inout vec3 vel) {
 
     vec3 offset = pos - sphereCenter;
     float r = sphereRadius + collisionMargin;
-    if (dot(offset, offset) >= r * r) return; // 距離平方早退
+    if (dot(offset, offset) >= r * r) return; // use square to replace sqrt
 
     float distanceToCenter = length(offset);
     vec3 normal = distanceToCenter > 0.0 ? offset / distanceToCenter : vec3(0.0, 1.0, 0.0);
@@ -103,7 +103,8 @@ void main() {
     vec3 pos = particles[idx].position.xyz;
     vec3 vel = particles[idx].velocity.xyz;
 
-    // 1 次硬體三線性內插查表取代 48 次雜湊運算
+    // 1 trilinear interpolation lookup table 
+    // original: hashing 48 times
     vec3 uvw = clamp((pos - GRID_MIN) / (GRID_MAX - GRID_MIN), 0.0, 1.0);
     vec3 targetVel = textureLod(velocityGrid, uvw, 0.0).xyz;
 
