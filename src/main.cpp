@@ -1,10 +1,10 @@
 #include "raylib.h"
-#include "rlgl.h" // 讓你能呼叫 Raylib 封裝的底層 OpenGL 與 Compute Shader
-#include "raymath.h" // 計算 MVP 矩陣用
+#include "rlgl.h" // call OpenGL and Compute Shader under raylib
+#include "raymath.h" // MVP matrix
 
 #include <iostream>
-#include <vector>    // 存放初始粒子資料
-#include <algorithm> // std::min 限制 dt 上限
+#include <vector>    
+#include <algorithm> 
 
 #define RAYGUI_IMPLEMENTATION
 #include "raygui.h"
@@ -21,18 +21,14 @@
 
 const int MAX_PARTICLES = 2000000;
 
-// const int NUM_PARTICLES = 100000; // fps dropped to ~50 at 2 million particles and ~30 at 3 million
-// const float NOISE_SCALE = 1.0;
-// const float CURL_STRENGTH = 1.5;
 
-// 從 View-Projection 矩陣萃取 6 個朝內的正規化視錐平面 (Left, Right, Bottom, Top, Near, Far)
+// extract 6 normalized plane from View-Projection matrix (Gribb-Hartmann method)
 void ExtractFrustumPlanes(const Camera3D& camera, Vector4 planes[6]) {
     Matrix view = GetCameraMatrix(camera);
     double aspect = (double)GetScreenWidth() / (double)GetScreenHeight();
     Matrix proj = MatrixPerspective(camera.fovy * DEG2RAD, aspect, 0.01, 1000.0);
     Matrix vp = MatrixMultiply(view, proj);
 
-    // Raylib Matrix 結構中，m0, m4, m8, m12 為第 0 列 (Row 0)，以此類推
     planes[0] = { vp.m3 + vp.m0, vp.m7 + vp.m4, vp.m11 + vp.m8,  vp.m15 + vp.m12 }; // Left
     planes[1] = { vp.m3 - vp.m0, vp.m7 - vp.m4, vp.m11 - vp.m8,  vp.m15 - vp.m12 }; // Right
     planes[2] = { vp.m3 + vp.m1, vp.m7 + vp.m5, vp.m11 + vp.m9,  vp.m15 + vp.m13 }; // Bottom
@@ -55,7 +51,7 @@ int main() {
     InitWindow(1280, 720, "GPU-Driven Fluid Simulation");
     SetTargetFPS(0); // set to 0 for unlimited
 
-    // 建立一個 3D 攝影機
+    // camera
     Camera3D camera = { 0 };
     camera.position = Vector3{ 10.0f, 10.0f, 10.0f };
     camera.target = Vector3{ 0.0f, 0.0f, 0.0f };      
@@ -79,12 +75,12 @@ int main() {
     Vector3 spherePos = { 0.0f, 1.0f, 0.0f };
     float sphereRadius = 1.0f;
 
-    // 模型與 3D SDF 狀態
+    // models and SDF status
     bool useCustomModel = false;
     Model customModel = { 0 };
     SdfVolume customSdf = {};
 
-    // UI 輸入框狀態
+    // UI
     char modelNameInput[64] = "bunny";
     bool textBoxEditMode = false;
     std::string modelStatusText = "Active: Sphere";
@@ -92,7 +88,8 @@ int main() {
     bool requestImport = false;
     bool requestReset = false;
 
-    // ================= [初始化 Shader、SSBO 與空 VAO] =================
+    // ================= [Init Shader, SSBO, VAO] =================
+    // pass 2 compute shader
     char* compCode = LoadFileText("../../src/shaders/particles.comp"); 
     unsigned int compShader = rlCompileShader(compCode, RL_COMPUTE_SHADER);
     unsigned int computeProgram = rlLoadComputeShaderProgram(compShader);
@@ -106,45 +103,36 @@ int main() {
 
     unsigned int velocityGridTex = CreateVelocityGrid3D(64, 32, 32);
 
-    // 渲染用 Shader
+    // rendering shader
     Shader renderShader = LoadShader("../../src/shaders/particles.vert", "../../src/shaders/particles.frag");
 
-    // 建立初始粒子資料並上傳至 SSBO
+    // init particles and SSBO
     std::vector<Particle> cpuParticles;
     InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed, nozzleWidth, nozzleCenterY, nozzleCenterZ);
     
     unsigned int ssbo = rlLoadShaderBuffer(MAX_PARTICLES * sizeof(Particle), cpuParticles.data(), RL_DYNAMIC_COPY);
-    unsigned int emptyVAO = rlLoadVertexArray(); // 建立空的 VAO（OpenGL 4.3 Core Profile 繪製時強制需要綁定一個 VAO）
+    unsigned int emptyVAO = rlLoadVertexArray(); // Empty VAO（OpenGL 4.3 Core Profile demands binding a VAO）
 
     unsigned int visibleIndicesSSBO = rlLoadShaderBuffer(MAX_PARTICLES * sizeof(uint32_t), nullptr, RL_DYNAMIC_COPY);
     DrawArraysIndirectCommand initCmd = { 3, 0, 0, 0 };
     unsigned int indirectCmdBuffer = rlLoadShaderBuffer(sizeof(DrawArraysIndirectCommand), &initCmd, RL_DYNAMIC_DRAW);
 
-    // 新增 Uniform 位置
-    
-
-    // 預先取得 Compute Shader 的 Uniform 位置
+    // get compute shader uniform location for sending data
     int frustumPlanesLoc = rlGetLocationUniform(computeProgram, "frustumPlanes");
     int useCullingLoc = GetShaderLocation(renderShader, "useCulling");
 
-    int dtLoc = rlGetLocationUniform(computeProgram, "dt");
-    int sphereCenterLoc = rlGetLocationUniform(computeProgram, "sphereCenter");
-    int sphereRadiusLoc = rlGetLocationUniform(computeProgram, "sphereRadius");
-    int timeLoc = rlGetLocationUniform(computeProgram, "time");
-
-    int noiseLoc = rlGetLocationUniform(computeProgram, "noiseScale");
-    int curlLoc = rlGetLocationUniform(computeProgram, "curlStrength");
-
-    int nozzleWidthLoc = rlGetLocationUniform(computeProgram, "nozzleWidth");
-    int nozzleYLoc = rlGetLocationUniform(computeProgram, "nozzleCenterY");
-    int nozzleZLoc = rlGetLocationUniform(computeProgram, "nozzleCenterZ");
-
-    int flowSpeedLoc = rlGetLocationUniform(computeProgram, "flowSpeed");
-    int activeParticlesLoc = rlGetLocationUniform(computeProgram, "activeParticles");
-    constexpr int sdfTextureSlot = 1; // Matches sdfTex's binding in particles.comp.
+    int dtLoc =             rlGetLocationUniform(computeProgram, "dt");
+    int sphereCenterLoc =   rlGetLocationUniform(computeProgram, "sphereCenter");
+    int sphereRadiusLoc =   rlGetLocationUniform(computeProgram, "sphereRadius");
+    int timeLoc =           rlGetLocationUniform(computeProgram, "time");
+    int nozzleWidthLoc =    rlGetLocationUniform(computeProgram, "nozzleWidth");
+    int nozzleYLoc =        rlGetLocationUniform(computeProgram, "nozzleCenterY");
+    int nozzleZLoc =        rlGetLocationUniform(computeProgram, "nozzleCenterZ");
+    int flowSpeedLoc =      rlGetLocationUniform(computeProgram, "flowSpeed");
+    int activeParticlesLoc= rlGetLocationUniform(computeProgram, "activeParticles");
     int useCustomModelLoc = rlGetLocationUniform(computeProgram, "useCustomModel");
-    int bboxMinLoc = rlGetLocationUniform(computeProgram, "bboxMin");
-    int bboxMaxLoc = rlGetLocationUniform(computeProgram, "bboxMax");
+    int bboxMinLoc =        rlGetLocationUniform(computeProgram, "bboxMin");
+    int bboxMaxLoc =        rlGetLocationUniform(computeProgram, "bboxMax");
 
     int viewLoc = GetShaderLocation(renderShader, "matView");
     int projLoc = GetShaderLocation(renderShader, "matProj");
@@ -160,6 +148,7 @@ int main() {
     int gCurlLoc           = rlGetLocationUniform(gridProgram, "curlStrength");
     int gTimeLoc           = rlGetLocationUniform(gridProgram, "time");
     
+    constexpr int sdfTextureSlot = 1; // binding in particles.comp.
     // =========================================================================
 
     
@@ -209,7 +198,7 @@ int main() {
         }
 
 
-        // 按住滑鼠右鍵時才轉動鏡頭，避免拖拉 UI 拉桿時畫面亂轉
+        // camera movement
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             UpdateCamera(&camera, CAMERA_FREE);
         }
@@ -222,16 +211,15 @@ int main() {
             rlUpdateShaderBuffer(ssbo, cpuParticles.data(), MAX_PARTICLES * sizeof(Particle), 0);
         }
 
-        // ================= [執行 Compute Shader] =================
-        // 限制 dt 上限，防止 Lag 導致粒子穿牆
+        // ================= [Compute Shader EXECUTION] =================
+        // dt limit
         float dt = std::min(GetFrameTime(), 0.033f);
         float elapsedTime = (float)GetTime();
 
 
-        if (useGPU) {// activate GPU parallel（round up to ensure all particles included
-            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
-            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
-            // 24 + 4 + 12 + 128 = 168 bytes per frame (NEED RECALCULATION)
+        if (useGPU) {
+            
+            // PASS 1: calculate velocity field per coordinate
             int modelMode = (useCustomModel && customSdf.valid) ? 1 : 0;
             rlEnableShader(gridProgram);
             rlSetUniform(gSphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
@@ -252,16 +240,15 @@ int main() {
             }
 
             rlComputeShaderDispatch(8, 8, 8);
-            MemoryBarrierForVelocityGrid(); // 等待 3D 速度場寫入完成
+            MemoryBarrierForVelocityGrid(); // wait
             rlDisableShader();
 
-            // ================= [Pass 2: 粒子查表更新 + Frustum Culling] =================
+            // PASS 2: particle lookup table & frustum culling
 
-            // 每幀開始前將 instanceCount 歸零
+            // reset instance count
             DrawArraysIndirectCommand resetCmd = { 3, 0, 0, 0 };
             rlUpdateShaderBuffer(indirectCmdBuffer, &resetCmd, sizeof(DrawArraysIndirectCommand), 0);
 
-            // 計算攝影機 6 個視錐平面
             Vector4 frustumPlanes[6];
             ExtractFrustumPlanes(camera, frustumPlanes);
 
@@ -291,12 +278,12 @@ int main() {
                 BindSdfTexture(customSdf.texId);
             }
 
-            // 綁定 Pass 1 算好的 3D 速度場到 binding = 2
+            // bind velocity field from pass 1 to "binding = 2"
             rlActiveTextureSlot(2);
             BindSdfTexture(velocityGridTex);
 
-            rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1);
-            MemoryBarrierForIndirectDraw(); // 等待 GPU 寫入完成
+            rlComputeShaderDispatch((activeParticles + 255) / 256, 1, 1); // activate GPU parallel（round up to ensure all particles included
+            MemoryBarrierForIndirectDraw(); // wait for GPU
 
             BindSdfTexture(0);
             if (modelMode != 0) {
@@ -305,6 +292,10 @@ int main() {
             }
             rlActiveTextureSlot(0);
             rlDisableShader();
+            // total send amount = 6 floats + 1 int + 1 vec3 + 2 mat4 = 
+            // 4 * 6 + 4 * 1 + 12 * 1 + 16 * 4 * 2 = 
+            // 24 + 4 + 12 + 128 = 168 bytes per frame (NEED RECALCULATION)
+
         }else{
             // after CPU compute the coordinate -> send all of them to GPU
             // total send amount = 32 * activeParticles, roughly tens of MBs per frame
@@ -319,23 +310,22 @@ int main() {
                 DrawGrid(10, 1.0f); // floor
 
                 if (useCustomModel) {
-                    // 畫出載入的模型（加一層淡線框方便觀察輪廓）
+                    // draw model
                     DrawModel(customModel, Vector3{ 0.0f, 0.0f, 0.0f }, 1.0f, LIGHTGRAY);
                     DrawModelWires(customModel, Vector3{ 0.0f, 0.0f, 0.0f }, 1.0f, DARKGRAY);
                 } else {
-                    DrawSphere(spherePos, sphereRadius, RED); // object obstacle, currently red sphere
+                    DrawSphere(spherePos, sphereRadius, RED); // red sphere initial
                 }
 
-                // ================= [繪製 GPU 粒子] =================
-                // 強制清空 Raylib 佇列，避免狀態衝突
+                // ================= [draw particles with GPU] =================
+                // force clear queue
                 rlDrawRenderBatchActive();
 
-                // 取得當前攝影機的 MVP 矩陣
-                // Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+                // get MVP matrix from camera
                 Matrix view = rlGetMatrixModelview();
                 Matrix proj = rlGetMatrixProjection();
 
-                // 開啟 Additive Blending 並關閉深度寫入（保留深度測試）
+                // open additive blending and disable depth 
                 BeginBlendMode(BLEND_ADDITIVE);
                 rlDisableDepthMask();
 
@@ -355,10 +345,8 @@ int main() {
                     rlDrawVertexArray(0, activeParticles * 3);
                 }
 
-                // 繪製所有粒子（每顆 3 個頂點）
-                // rlDrawVertexArray(0, activeParticles * 3);
+                // draw ALL partciles
 
-                // 還原狀態，避免影響後面的 DrawFPS 與文字
                 rlDisableVertexArray();
                 rlDisableShader();
                 rlEnableDepthMask();
@@ -366,14 +354,14 @@ int main() {
                 // ===========================================================
             EndMode3D();
 
-            // ================= [UI 面板與數據顯示] =================
+            // ================= [UI] =================
             DrawRectangle(10, 10, 310, 400, Fade(DARKGRAY, 0.75f));
             DrawRectangleLines(10, 10, 310, 400, GRAY);
 
             DrawFPS(20, 20);
             DrawText(TextFormat("Mode: %s (Press TAB)", useGPU ? "GPU Compute" : "CPU Baseline"), 20, 45, 18, useGPU ? GREEN : ORANGE);
 
-            // 4 control slider
+            // sliders
             GuiSliderBar({ 115, 100, 130, 20 }, "Particles", TextFormat("%d", activeParticles), &particleCountSlider, 1000.0f, (float)MAX_PARTICLES);
             GuiSliderBar({ 115, 130, 130, 20 }, "Speed", TextFormat("%.1f", flowSpeed), &flowSpeed, 0.0f, 15.0f);
             GuiSliderBar({ 115, 160, 130, 20 }, "NoiseScale", TextFormat("%.2f", noiseScale), &noiseScale, 0.1f, 5.0f);
@@ -383,19 +371,17 @@ int main() {
             GuiSliderBar({ 115, 350, 130, 10 }, "Nozzle Y", TextFormat("%.2f", nozzleCenterY), &nozzleCenterY, -1.0f, 7.0f);
             GuiSliderBar({ 115, 370, 130, 10 }, "Nozzle Z", TextFormat("%.2f", nozzleCenterZ), &nozzleCenterZ, -4.0f, 4.0f);
 
-            // Import model
+            // import model
             DrawText("Model Name:", 20, 225, 14, LIGHTGRAY);
             if (GuiTextBox({ 115, 220, 185, 25 }, modelNameInput, 64, textBoxEditMode)) {
                 textBoxEditMode = !textBoxEditMode;
-            }
 
-            // 按鈕 1：匯入指定名稱的 .glb 與 .bin
+            }
             if (GuiButton({ 20, 255, 135, 30 }, "Import Model")) {
                 textBoxEditMode = false;
                 requestImport = true;
             }
 
-            // 按鈕 2：切回原本的球體
             if (GuiButton({ 165, 255, 135, 30 }, "Reset Sphere")) {
                 textBoxEditMode = false;
                 requestReset = true;
@@ -408,7 +394,7 @@ int main() {
         EndDrawing();
     }
 
-    // ================= [釋放 GPU 資源] =================
+    // ================= [RELEASE (GPU)] =================
     rlUnloadShaderBuffer(ssbo);
     rlUnloadShaderBuffer(visibleIndicesSSBO);
     rlUnloadShaderBuffer(indirectCmdBuffer);
