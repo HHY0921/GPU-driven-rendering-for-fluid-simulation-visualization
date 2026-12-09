@@ -25,6 +25,11 @@ uniform float dt;
 uniform vec3 sphereCenter;
 uniform float sphereRadius;
 uniform float flowSpeed;
+
+uniform float nozzleWidth;
+uniform float nozzleCenterY;
+uniform float nozzleCenterZ;
+
 uniform int activeParticles;
 uniform int useCustomModel;
 uniform vec3 bboxMin;
@@ -109,8 +114,8 @@ void main() {
     if (pos.x > 8.0) {
         uint seed = idx * 1973u + uint(time * 1000.0) * 9277u;
         pos.x = -8.0;
-        pos.y = mix(-1.0, 7.0, rand(seed));
-        pos.z = mix(-4.0, 4.0, rand(seed));
+        pos.y = mix(nozzleCenterY - (nozzleWidth / 2), nozzleCenterY + (nozzleWidth / 2), rand(seed));
+        pos.z = mix(nozzleCenterZ - (nozzleWidth / 2), nozzleCenterZ + (nozzleWidth / 2), rand(seed));
         vel = vec3(flowSpeed, 0.0, 0.0);
     }
 

@@ -19,7 +19,7 @@
 #include <string>
 
 
-const int MAX_PARTICLES = 1000000;
+const int MAX_PARTICLES = 2000000;
 
 // const int NUM_PARTICLES = 100000; // fps dropped to ~50 at 2 million particles and ~30 at 3 million
 // const float NOISE_SCALE = 1.0;
@@ -53,7 +53,7 @@ void ExtractFrustumPlanes(const Camera3D& camera, Vector4 planes[6]) {
 
 int main() {
     InitWindow(1280, 720, "GPU-Driven Fluid Simulation");
-    SetTargetFPS(144); // set to 0 for unlimited
+    SetTargetFPS(0); // set to 0 for unlimited
 
     // 建立一個 3D 攝影機
     Camera3D camera = { 0 };
@@ -71,6 +71,10 @@ int main() {
     float flowSpeed = 3.0f;
     float noiseScale = 1.0f;
     float curlStrength = 1.5f;
+
+    float nozzleWidth = 8.0f;
+    float nozzleCenterY = 3.0f;
+    float nozzleCenterZ = 0.0f;
 
     Vector3 spherePos = { 0.0f, 1.0f, 0.0f };
     float sphereRadius = 1.0f;
@@ -107,7 +111,7 @@ int main() {
 
     // 建立初始粒子資料並上傳至 SSBO
     std::vector<Particle> cpuParticles;
-    InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed);
+    InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed, nozzleWidth, nozzleCenterY, nozzleCenterZ);
     
     unsigned int ssbo = rlLoadShaderBuffer(MAX_PARTICLES * sizeof(Particle), cpuParticles.data(), RL_DYNAMIC_COPY);
     unsigned int emptyVAO = rlLoadVertexArray(); // 建立空的 VAO（OpenGL 4.3 Core Profile 繪製時強制需要綁定一個 VAO）
@@ -130,6 +134,10 @@ int main() {
 
     int noiseLoc = rlGetLocationUniform(computeProgram, "noiseScale");
     int curlLoc = rlGetLocationUniform(computeProgram, "curlStrength");
+
+    int nozzleWidthLoc = rlGetLocationUniform(computeProgram, "nozzleWidth");
+    int nozzleYLoc = rlGetLocationUniform(computeProgram, "nozzleCenterY");
+    int nozzleZLoc = rlGetLocationUniform(computeProgram, "nozzleCenterZ");
 
     int flowSpeedLoc = rlGetLocationUniform(computeProgram, "flowSpeed");
     int activeParticlesLoc = rlGetLocationUniform(computeProgram, "activeParticles");
@@ -210,7 +218,7 @@ int main() {
 
         if (!textBoxEditMode && IsKeyPressed(KEY_TAB)) {
             useGPU = !useGPU;
-            InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed);
+            InitParticles(cpuParticles, MAX_PARTICLES, flowSpeed, nozzleWidth, nozzleCenterY, nozzleCenterZ);
             rlUpdateShaderBuffer(ssbo, cpuParticles.data(), MAX_PARTICLES * sizeof(Particle), 0);
         }
 
@@ -262,8 +270,11 @@ int main() {
             rlSetUniform(sphereCenterLoc, &spherePos, RL_SHADER_UNIFORM_VEC3, 1);
             rlSetUniform(sphereRadiusLoc, &sphereRadius, RL_SHADER_UNIFORM_FLOAT, 1);
             rlSetUniform(timeLoc, &elapsedTime, RL_SHADER_UNIFORM_FLOAT, 1);
-            rlSetUniform(noiseLoc, &noiseScale, RL_SHADER_UNIFORM_FLOAT, 1); // no noise?
-            rlSetUniform(curlLoc, &curlStrength, RL_SHADER_UNIFORM_FLOAT, 1); // no curl?
+
+            rlSetUniform(nozzleWidthLoc, &nozzleWidth, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(nozzleYLoc, &nozzleCenterY, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlSetUniform(nozzleZLoc, &nozzleCenterZ, RL_SHADER_UNIFORM_FLOAT, 1);
+
             rlSetUniform(flowSpeedLoc, &flowSpeed, RL_SHADER_UNIFORM_FLOAT, 1);
             rlSetUniform(activeParticlesLoc, &activeParticles, RL_SHADER_UNIFORM_INT, 1);
             rlSetUniform(frustumPlanesLoc, frustumPlanes, RL_SHADER_UNIFORM_VEC4, 6);
@@ -356,8 +367,8 @@ int main() {
             EndMode3D();
 
             // ================= [UI 面板與數據顯示] =================
-            DrawRectangle(10, 10, 310, 330, Fade(DARKGRAY, 0.75f));
-            DrawRectangleLines(10, 10, 310, 330, GRAY);
+            DrawRectangle(10, 10, 310, 400, Fade(DARKGRAY, 0.75f));
+            DrawRectangleLines(10, 10, 310, 400, GRAY);
 
             DrawFPS(20, 20);
             DrawText(TextFormat("Mode: %s (Press TAB)", useGPU ? "GPU Compute" : "CPU Baseline"), 20, 45, 18, useGPU ? GREEN : ORANGE);
@@ -367,6 +378,10 @@ int main() {
             GuiSliderBar({ 115, 130, 130, 20 }, "Speed", TextFormat("%.1f", flowSpeed), &flowSpeed, 0.0f, 15.0f);
             GuiSliderBar({ 115, 160, 130, 20 }, "NoiseScale", TextFormat("%.2f", noiseScale), &noiseScale, 0.1f, 5.0f);
             GuiSliderBar({ 115, 190, 130, 20 }, "CurlStr", TextFormat("%.2f", curlStrength), &curlStrength, 0.0f, 10.0f);
+
+            GuiSliderBar({ 115, 330, 130, 10 }, "Tunnel Nozzle Width", TextFormat("%.2f", nozzleWidth), &nozzleWidth, 0.0f, 16.0f);
+            GuiSliderBar({ 115, 350, 130, 10 }, "Nozzle Y", TextFormat("%.2f", nozzleCenterY), &nozzleCenterY, -1.0f, 7.0f);
+            GuiSliderBar({ 115, 370, 130, 10 }, "Nozzle Z", TextFormat("%.2f", nozzleCenterZ), &nozzleCenterZ, -4.0f, 4.0f);
 
             // Import model
             DrawText("Model Name:", 20, 225, 14, LIGHTGRAY);
